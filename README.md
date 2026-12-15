@@ -24,10 +24,14 @@ Dashboard khusus **Site Administrator** (`/securityscanner`, tampil otomatis di 
 
 ## Cara Pemasangan
 
+> **Catatan:** Pastikan Anda masuk (login) sebagai **Site Administrator** saat memasang dan menggunakan `securitySpamScanner`.
+
 ### Opsi A: Via Dashboard OJS (Disarankan)
-1. Unduh arsip `.tar.gz` dari halaman **Releases** (atau buat arsip dengan `tar -czf <namaPlugin>.tar.gz <namaPlugin>`).
-2. Buka **Settings -> Website -> Plugins -> Upload A New Plugin**, lalu unggah file `.tar.gz`.
-3. Aktifkan plugin pada daftar **Generic Plugins**.
+1. Masuk ke OJS sebagai **Site Administrator**.
+2. Unduh arsip `.tar.gz` dari halaman **Releases** (atau buat arsip dengan `tar -czf <namaPlugin>.tar.gz <namaPlugin>`).
+3. Buka **Settings -> Website -> Plugins -> Upload A New Plugin**, lalu unggah file `.tar.gz`.
+4. Aktifkan plugin pada daftar **Generic Plugins**.
+5. Setelah aktif, refresh halaman — menu **Security Scanner** akan otomatis tampil di **sidebar kiri** dashboard OJS (khusus Site Administrator).
 
 ### Opsi B: Via CLI Server
 1. Salin folder plugin ke `<OJS_ROOT>/plugins/generic/<namaPlugin>/`.
@@ -35,7 +39,7 @@ Dashboard khusus **Site Administrator** (`/securityscanner`, tampil otomatis di 
    ```bash
    php lib/pkp/tools/installPluginVersion.php plugins/generic/<namaPlugin>/version.xml
    ```
-3. Aktifkan plugin melalui dashboard OJS.
+3. Masuk ke OJS sebagai **Site Administrator**, aktifkan plugin melalui **Settings -> Website -> Plugins**, lalu refresh halaman hingga menu **Security Scanner** tampil di **sidebar kiri**.
 
 ## Lisensi
 Didistribusikan di bawah lisensi **GNU General Public License v3.0 (GPL-3.0)**, selaras dengan lisensi Open Journal Systems (PKP).
