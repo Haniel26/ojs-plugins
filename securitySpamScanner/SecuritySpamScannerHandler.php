@@ -1,0 +1,712 @@
+<?php
+
+/**
+ * Site Admin handler for Security & Spam Scanner plugin (OJS 3.4.x).
+ */
+
+namespace APP\plugins\generic\securitySpamScanner;
+
+use APP\core\Application;
+use APP\facades\Repo;
+use APP\handler\Handler;
+use Illuminate\Support\Facades\DB;
+use PKP\config\Config;
+use PKP\security\authorization\RoleBasedHandlerOperationPolicy;
+use PKP\security\authorization\UserRequiredPolicy;
+use PKP\security\Role;
+use PKP\security\Validation;
+
+class SecuritySpamScannerHandler extends Handler
+{
+    private const DANGEROUS_EXTENSIONS = [
+        'php', 'php3', 'php4', 'php5', 'php7', 'php8',
+        'phtml', 'phar', 'sh', 'cgi', 'pl', 'py', 'htaccess',
+    ];
+
+    private const CORE_GENERIC_PLUGINS = [
+        'acron', 'announcementFeed', 'backup', 'browseBySection', 'citationStyleLanguage',
+        'crossref', 'customBlockManager', 'customHeader', 'datacite',
+        'driver', 'dublinCoreMeta', 'funding', 'googleAnalytics', 'googleScholar',
+        'htmlArticleGalley', 'hypothesis', 'lensGalley', 'medra', 'openAIRE', 'orcidProfile',
+        'paperbuzz', 'pdfJsViewer', 'piwik', 'plumAnalytics', 'quickSubmit',
+        'recommendByAuthor', 'recommendBySimilarity', 'requirePhone',
+        'securitySpamScanner', 'shariff', 'staticPages', 'sword',
+        'texture', 'tinymce', 'usageEvent', 'webFeed',
+    ];
+
+    private const RISKY_EMAIL_DOMAINS = [
+        'hotmail.it', 'mail.ru', 'yandex.ru', 'bk.ru', 'list.ru', 'inbox.ru',
+        'tempmail.com', '10minutemail.com', 'guerrillamail.com', 'mailinator.com',
+        'yopmail.com', 'trashmail.com', 'sharklasers.com', 'dispostable.com',
+    ];
+
+    public function __construct()
+    {
+        parent::__construct();
+        $this->addRoleAssignment(
+            [Role::ROLE_ID_SITE_ADMIN],
+            ['index', 'action']
+        );
+    }
+
+    public function authorize($request, &$args, $roleAssignments)
+    {
+        $this->addPolicy(new UserRequiredPolicy($request));
+        $this->addPolicy(new RoleBasedHandlerOperationPolicy($request, Role::ROLE_ID_SITE_ADMIN, ['index', 'action']));
+        return parent::authorize($request, $args, $roleAssignments);
+    }
+
+    public function index($args, $request)
+    {
+        if (!Validation::isSiteAdmin()) {
+            http_response_code(403);
+            exit('403 Forbidden - Site Administrator access required.');
+        }
+
+        $tab = (string) $request->getUserVar('tab');
+        if (!in_array($tab, ['spam', 'files', 'audit'], true)) {
+            $tab = 'spam';
+        }
+
+        $search = trim((string) $request->getUserVar('q'));
+        $filter = (string) $request->getUserVar('filter');
+        if (!in_array($filter, ['suspect', 'all_inactive', 'disabled'], true)) {
+            $filter = 'suspect';
+        }
+
+        $flash = $_SESSION['sss_flash'] ?? null;
+        unset($_SESSION['sss_flash']);
+
+        $spamUsers = $tab === 'spam' ? $this->scanSpamUsers($filter, $search) : [];
+        $dangerousFiles = $tab === 'files' ? $this->scanFilesDir() : [];
+        $auditData = $tab === 'audit' ? $this->auditAdminsAndPlugins() : ['admins' => [], 'plugins' => []];
+
+        $this->renderPage($request, $tab, $filter, $search, $flash, $spamUsers, $dangerousFiles, $auditData);
+    }
+
+    public function action($args, $request)
+    {
+        if (!Validation::isSiteAdmin() || !$request->isPost() || !$request->checkCSRF()) {
+            http_response_code(403);
+            exit('403 Forbidden - Invalid CSRF token or insufficient privileges.');
+        }
+
+        $op = (string) $request->getUserVar('op');
+        $tab = (string) $request->getUserVar('tab') ?: 'spam';
+        $currentUser = $request->getUser();
+        $currentUserId = $currentUser ? (int) $currentUser->getId() : 0;
+
+        $message = '';
+        $type = 'ok';
+
+        switch ($op) {
+            case 'disable_user':
+                $uid = (int) $request->getUserVar('user_id');
+                [$ok, $msg] = $this->setUserDisabled($uid, true, $currentUserId);
+                $type = $ok ? 'ok' : 'err';
+                $message = $msg;
+                break;
+
+            case 'enable_user':
+                $uid = (int) $request->getUserVar('user_id');
+                [$ok, $msg] = $this->setUserDisabled($uid, false, $currentUserId);
+                $type = $ok ? 'ok' : 'err';
+                $message = $msg;
+                break;
+
+            case 'delete_user':
+                $uid = (int) $request->getUserVar('user_id');
+                [$ok, $msg] = $this->deleteSpamUser($uid, $currentUserId);
+                $type = $ok ? 'ok' : 'err';
+                $message = $msg;
+                break;
+
+            case 'bulk_disable':
+            case 'bulk_delete':
+                $ids = (array) $request->getUserVar('user_ids');
+                $count = 0;
+                $skipped = 0;
+                foreach ($ids as $rawId) {
+                    $uid = (int) $rawId;
+                    if ($uid <= 0) {
+                        continue;
+                    }
+                    [$ok, ] = $op === 'bulk_disable'
+                        ? $this->setUserDisabled($uid, true, $currentUserId)
+                        : $this->deleteSpamUser($uid, $currentUserId);
+                    if ($ok) {
+                        $count++;
+                    } else {
+                        $skipped++;
+                    }
+                }
+                $verb = $op === 'bulk_disable' ? 'dinonaktifkan' : 'dihapus';
+                $message = "{$count} akun berhasil {$verb}" . ($skipped > 0 ? " ({$skipped} dilewati karena dilindungi/aktif)." : '.');
+                break;
+
+            case 'delete_file':
+                $relPath = (string) $request->getUserVar('rel_path');
+                [$ok, $msg] = $this->deleteDangerousFile($relPath);
+                $type = $ok ? 'ok' : 'err';
+                $message = $msg;
+                $tab = 'files';
+                break;
+
+            default:
+                $type = 'err';
+                $message = 'Aksi tidak dikenal.';
+        }
+
+        $_SESSION['sss_flash'] = ['type' => $type, 'message' => $message];
+        $dispatcher = $request->getDispatcher();
+        $redirectUrl = $dispatcher->url($request, Application::ROUTE_PAGE, null, 'securityscanner', 'index', null, ['tab' => $tab]);
+        $request->redirectUrl($redirectUrl);
+    }
+
+    private function scanSpamUsers(string $filter, string $search): array
+    {
+        $query = DB::table('users as u')
+            ->select('u.user_id', 'u.username', 'u.email', 'u.country', 'u.date_registered', 'u.date_last_login', 'u.disabled')
+            ->whereNotExists(function ($q) {
+                $q->select(DB::raw(1))
+                    ->from('user_user_groups as uug')
+                    ->join('user_groups as ug', 'uug.user_group_id', '=', 'ug.user_group_id')
+                    ->whereColumn('uug.user_id', 'u.user_id')
+                    ->whereIn('ug.role_id', [Role::ROLE_ID_SITE_ADMIN, Role::ROLE_ID_MANAGER]);
+            });
+
+        if ($filter !== 'disabled') {
+            $query->whereNotExists(function ($q) {
+                $q->select(DB::raw(1))
+                    ->from('stage_assignments as sa')
+                    ->whereColumn('sa.user_id', 'u.user_id');
+            })->whereNotExists(function ($q) {
+                $q->select(DB::raw(1))
+                    ->from('review_assignments as ra')
+                    ->whereColumn('ra.reviewer_id', 'u.user_id');
+            });
+        }
+
+        if ($filter === 'disabled') {
+            $query->where('u.disabled', 1);
+        } else {
+            $query->where('u.disabled', 0);
+        }
+
+        if ($search !== '') {
+            $like = '%' . $search . '%';
+            $query->where(function ($q) use ($like) {
+                $q->where('u.username', 'like', $like)
+                    ->orWhere('u.email', 'like', $like);
+            });
+        }
+
+        $rows = $query->orderByDesc('u.date_registered')->limit(300)->get();
+        $userIds = $rows->pluck('user_id')->all();
+
+        $profiles = [];
+        $submissionCounts = [];
+        $reviewCounts = [];
+
+        if (!empty($userIds)) {
+            $settingsRows = DB::table('user_settings')
+                ->select('user_id', 'setting_name', 'setting_value')
+                ->whereIn('user_id', $userIds)
+                ->whereIn('setting_name', ['givenName', 'familyName', 'affiliation'])
+                ->get();
+            foreach ($settingsRows as $s) {
+                $uid = (int) $s->user_id;
+                if (!isset($profiles[$uid][$s->setting_name]) && trim((string) $s->setting_value) !== '') {
+                    $profiles[$uid][$s->setting_name] = trim((string) $s->setting_value);
+                }
+            }
+
+            if ($filter === 'disabled') {
+                $submissionCounts = DB::table('stage_assignments')
+                    ->select('user_id', DB::raw('COUNT(DISTINCT submission_id) as cnt'))
+                    ->whereIn('user_id', $userIds)
+                    ->groupBy('user_id')
+                    ->pluck('cnt', 'user_id')
+                    ->all();
+                $reviewCounts = DB::table('review_assignments')
+                    ->select('reviewer_id', DB::raw('COUNT(*) as cnt'))
+                    ->whereIn('reviewer_id', $userIds)
+                    ->groupBy('reviewer_id')
+                    ->pluck('cnt', 'reviewer_id')
+                    ->all();
+            }
+        }
+
+        $results = [];
+        foreach ($rows as $row) {
+            $uid = (int) $row->user_id;
+            $row->given_name = $profiles[$uid]['givenName'] ?? '';
+            $row->family_name = $profiles[$uid]['familyName'] ?? '';
+            $row->affiliation = $profiles[$uid]['affiliation'] ?? '';
+            $row->submission_count = (int) ($submissionCounts[$uid] ?? 0);
+            $row->review_count = (int) ($reviewCounts[$uid] ?? 0);
+
+            [$reasons, $strongBot] = $this->evaluateSpamReasons($row);
+            if ($filter === 'suspect' && !$strongBot) {
+                continue;
+            }
+            $row->reasons = $reasons;
+            $results[] = $row;
+        }
+
+        return $results;
+    }
+
+    private function evaluateSpamReasons(object $user): array
+    {
+        $reasons = [];
+        $strongBot = false;
+        $username = (string) $user->username;
+        $email = strtolower((string) $user->email);
+        $domain = substr(strrchr($email, '@') ?: '', 1);
+        $givenName = trim((string) ($user->given_name ?? ''));
+        $affiliation = trim((string) ($user->affiliation ?? ''));
+
+        if ($givenName !== '' && strcasecmp($givenName, $username) === 0) {
+            $reasons[] = 'Given Name = Username';
+            $strongBot = true;
+        }
+        if ($affiliation !== '' && mb_strlen($affiliation) <= 3) {
+            $reasons[] = "Afiliasi tidak wajar ({$affiliation})";
+            $strongBot = true;
+        }
+        if (preg_match('/[a-z]{6,}\d{2,}$/i', $username) || preg_match('/^[a-z0-9]{12,}$/i', $username)) {
+            $reasons[] = 'Username pola acak/berangka';
+            $strongBot = true;
+        }
+        if ($domain !== '' && in_array($domain, self::RISKY_EMAIL_DOMAINS, true)) {
+            $reasons[] = "Domain email berisiko ({$domain})";
+            $strongBot = true;
+        }
+        if ($domain !== '' && str_ends_with($domain, '.ru')) {
+            $reasons[] = 'Email TLD .ru';
+            $strongBot = true;
+        }
+
+        $regTs = $user->date_registered ? strtotime((string) $user->date_registered) : 0;
+        $loginTs = $user->date_last_login ? strtotime((string) $user->date_last_login) : 0;
+
+        if ($loginTs === 0 || ($regTs > 0 && abs($loginTs - $regTs) <= 120)) {
+            $reasons[] = 'Tidak ada aktivitas pasca daftar';
+        }
+
+        if ($regTs > 0 && (time() - $regTs) <= 14 * 86400) {
+            $reasons[] = 'Terdaftar <= 14 hari tanpa naskah/review';
+        }
+
+        return [$reasons, $strongBot];
+    }
+
+    private function setUserDisabled(int $userId, bool $disabled, int $currentUserId): array
+    {
+        if ($userId <= 0 || $userId === $currentUserId) {
+            return [false, 'Tidak dapat mengubah status akun Anda sendiri.'];
+        }
+        if ($this->isProtectedRole($userId)) {
+            return [false, "Akun #{$userId} memiliki role Site Admin/Journal Manager dan dilindungi."];
+        }
+
+        $user = Repo::user()->get($userId);
+        if (!$user) {
+            return [false, "Akun #{$userId} tidak ditemukan."];
+        }
+
+        Repo::user()->edit($user, ['disabled' => $disabled]);
+        $label = $disabled ? 'dinonaktifkan' : 'diaktifkan kembali';
+        return [true, "Akun {$user->getUsername()} (#{$userId}) berhasil {$label}."];
+    }
+
+    private function deleteSpamUser(int $userId, int $currentUserId): array
+    {
+        if ($userId <= 0 || $userId === $currentUserId) {
+            return [false, 'Tidak dapat menghapus akun Anda sendiri.'];
+        }
+        if ($this->isProtectedRole($userId)) {
+            return [false, "Akun #{$userId} memiliki role Site Admin/Journal Manager dan tidak boleh dihapus."];
+        }
+        if ($this->hasAcademicActivity($userId)) {
+            return [false, "Akun #{$userId} memiliki riwayat naskah/review/catatan dan tidak boleh dihapus."];
+        }
+
+        $user = Repo::user()->get($userId);
+        if (!$user) {
+            return [false, "Akun #{$userId} tidak ditemukan."];
+        }
+
+        $username = $user->getUsername();
+        Repo::user()->delete($user);
+        return [true, "Akun {$username} (#{$userId}) berhasil dihapus permanen."];
+    }
+
+    private function isProtectedRole(int $userId): bool
+    {
+        return DB::table('user_user_groups as uug')
+            ->join('user_groups as ug', 'uug.user_group_id', '=', 'ug.user_group_id')
+            ->where('uug.user_id', $userId)
+            ->whereIn('ug.role_id', [Role::ROLE_ID_SITE_ADMIN, Role::ROLE_ID_MANAGER])
+            ->exists();
+    }
+
+    private function hasAcademicActivity(int $userId): bool
+    {
+        if (DB::table('stage_assignments')->where('user_id', $userId)->exists()) {
+            return true;
+        }
+        if (DB::table('review_assignments')->where('reviewer_id', $userId)->exists()) {
+            return true;
+        }
+        if (DB::table('edit_decisions')->where('editor_id', $userId)->exists()) {
+            return true;
+        }
+        if (DB::table('notes')->where('user_id', $userId)->exists()) {
+            return true;
+        }
+        return false;
+    }
+
+    private function scanFilesDir(): array
+    {
+        $rawDir = (string) Config::getVar('files', 'files_dir');
+        $filesDir = realpath($rawDir);
+        if ($filesDir === false || !is_dir($filesDir)) {
+            return [];
+        }
+
+        $found = [];
+        $it = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($filesDir, \FilesystemIterator::SKIP_DOTS)
+        );
+
+        foreach ($it as $fileInfo) {
+            if (!$fileInfo->isFile()) {
+                continue;
+            }
+            $ext = strtolower($fileInfo->getExtension());
+            $name = strtolower($fileInfo->getFilename());
+            if (in_array($ext, self::DANGEROUS_EXTENSIONS, true) || $name === '.htaccess') {
+                $fullPath = $fileInfo->getPathname();
+                $relPath = ltrim(substr($fullPath, strlen($filesDir)), DIRECTORY_SEPARATOR);
+                $found[] = [
+                    'rel_path' => str_replace(DIRECTORY_SEPARATOR, '/', $relPath),
+                    'size' => $fileInfo->getSize(),
+                    'mtime' => date('Y-m-d H:i:s', $fileInfo->getMTime()),
+                    'ext' => $ext ?: $name,
+                ];
+            }
+        }
+
+        usort($found, fn($a, $b) => strcmp($b['mtime'], $a['mtime']));
+        return $found;
+    }
+
+    private function deleteDangerousFile(string $relPath): array
+    {
+        $relPath = str_replace(['..', "\0"], '', $relPath);
+        $relPath = ltrim($relPath, '/\\');
+        if ($relPath === '') {
+            return [false, 'Path file tidak valid.'];
+        }
+
+        $filesDir = realpath((string) Config::getVar('files', 'files_dir'));
+        if ($filesDir === false) {
+            return [false, 'files_dir tidak ditemukan.'];
+        }
+
+        $target = realpath($filesDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relPath));
+        if ($target === false || !str_starts_with($target, $filesDir . DIRECTORY_SEPARATOR) || !is_file($target)) {
+            return [false, 'File tidak ditemukan atau berada di luar files_dir.'];
+        }
+
+        $ext = strtolower(pathinfo($target, PATHINFO_EXTENSION));
+        $base = strtolower(basename($target));
+        if (!in_array($ext, self::DANGEROUS_EXTENSIONS, true) && $base !== '.htaccess') {
+            return [false, 'Ekstensi file tidak termasuk daftar berbahaya.'];
+        }
+
+        if (!@unlink($target)) {
+            return [false, "Gagal menghapus {$relPath} (cek permission file)."];
+        }
+        return [true, "File berbahaya {$relPath} berhasil dihapus."];
+    }
+
+    private function auditAdminsAndPlugins(): array
+    {
+        $admins = DB::table('users as u')
+            ->join('user_user_groups as uug', 'u.user_id', '=', 'uug.user_id')
+            ->join('user_groups as ug', 'uug.user_group_id', '=', 'ug.user_group_id')
+            ->select('u.user_id', 'u.username', 'u.email', 'u.date_last_login', 'u.disabled', 'ug.role_id')
+            ->whereIn('ug.role_id', [Role::ROLE_ID_SITE_ADMIN, Role::ROLE_ID_MANAGER])
+            ->distinct()
+            ->orderBy('ug.role_id')
+            ->orderByDesc('u.date_last_login')
+            ->get()
+            ->all();
+
+        $pluginsDir = dirname(__DIR__);
+        $plugins = [];
+        if (is_dir($pluginsDir)) {
+            foreach (scandir($pluginsDir) as $entry) {
+                if ($entry === '.' || $entry === '..') {
+                    continue;
+                }
+                $full = $pluginsDir . DIRECTORY_SEPARATOR . $entry;
+                if (is_dir($full)) {
+                    $plugins[] = [
+                        'name' => $entry,
+                        'is_core' => in_array($entry, self::CORE_GENERIC_PLUGINS, true),
+                        'mtime' => date('Y-m-d H:i:s', filemtime($full)),
+                    ];
+                }
+            }
+            usort($plugins, fn($a, $b) => ($a['is_core'] <=> $b['is_core']) ?: strcmp($b['mtime'], $a['mtime']));
+        }
+
+        return ['admins' => $admins, 'plugins' => $plugins];
+    }
+
+    private function e(string $val): string
+    {
+        return htmlspecialchars($val, ENT_QUOTES, 'UTF-8');
+    }
+
+    private function renderPage(
+        $request,
+        string $tab,
+        string $filter,
+        string $search,
+        ?array $flash,
+        array $spamUsers,
+        array $dangerousFiles,
+        array $auditData
+    ): void {
+        $dispatcher = $request->getDispatcher();
+        $basePageUrl = $dispatcher->url($request, Application::ROUTE_PAGE, null, 'securityscanner', 'index');
+        $actionUrl = $dispatcher->url($request, Application::ROUTE_PAGE, null, 'securityscanner', 'action');
+        $dashboardUrl = $dispatcher->url($request, Application::ROUTE_PAGE, null, 'submissions');
+        $csrf = (string) $request->getSession()->getCSRFToken();
+
+        header('Content-Type: text/html; charset=utf-8');
+        ?>
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security &amp; Spam Scanner — OJS Admin</title>
+<style>
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f4f6f9;color:#1f2937;margin:0;padding:24px}
+  .wrap{max-width:1180px;margin:0 auto}
+  .header{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;flex-wrap:wrap;gap:12px}
+  h1{font-size:20px;margin:0}
+  .btn{display:inline-block;padding:7px 13px;border-radius:6px;border:1px solid #d1d5db;background:#fff;color:#111827;text-decoration:none;font-size:13px;cursor:pointer}
+  .btn-primary{background:#006798;border-color:#006798;color:#fff}
+  .btn-danger{background:#dc2626;border-color:#dc2626;color:#fff}
+  .btn-warn{background:#d97706;border-color:#d97706;color:#fff}
+  .tabs{display:flex;gap:8px;margin-bottom:16px;border-bottom:1px solid #d1d5db;padding-bottom:10px}
+  .tab{padding:8px 14px;border-radius:6px;text-decoration:none;color:#374151;background:#e5e7eb;font-size:13px;font-weight:600}
+  .tab.active{background:#006798;color:#fff}
+  .card{background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:16px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+  .flash{padding:10px 14px;border-radius:6px;margin-bottom:14px;font-size:13px}
+  .flash.ok{background:#dcfce7;border:1px solid #86efac;color:#166534}
+  .flash.err{background:#fee2e2;border:1px solid #fca5a5;color:#991b1b}
+  .toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center}
+  input[type=text],select{padding:7px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:8px 10px;border-bottom:1px solid #e5e7eb;text-align:left;vertical-align:top}
+  th{background:#f9fafb;font-weight:600;color:#374151}
+  .badge{display:inline-block;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:600;background:#e5e7eb;color:#374151;margin:1px 2px}
+  .badge-red{background:#fee2e2;color:#991b1b}
+  .badge-amber{background:#fef3c7;color:#92400e}
+  .badge-green{background:#dcfce7;color:#166534}
+  .muted{color:#6b7280;font-size:12px}
+  .actions-cell{white-space:nowrap;display:flex;gap:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div>
+      <h1>Security &amp; Spam Scanner</h1>
+      <div class="muted">Khusus Site Administrator OJS — Audit akun spam, file berbahaya di <code>files_dir</code>, dan hak akses admin/plugin.</div>
+    </div>
+    <a class="btn" href="<?= $this->e($dashboardUrl) ?>">&larr; Kembali ke Dashboard OJS</a>
+  </div>
+
+  <?php if ($flash): ?>
+    <div class="flash <?= $flash['type'] === 'ok' ? 'ok' : 'err' ?>"><?= $this->e($flash['message']) ?></div>
+  <?php endif; ?>
+
+  <div class="tabs">
+    <a class="tab <?= $tab === 'spam' ? 'active' : '' ?>" href="<?= $this->e($basePageUrl) ?>?tab=spam">1. Scan Akun Spam/Bot</a>
+    <a class="tab <?= $tab === 'files' ? 'active' : '' ?>" href="<?= $this->e($basePageUrl) ?>?tab=files">2. Scan File Berbahaya (files_dir)</a>
+    <a class="tab <?= $tab === 'audit' ? 'active' : '' ?>" href="<?= $this->e($basePageUrl) ?>?tab=audit">3. Audit Admin &amp; Plugin</a>
+  </div>
+
+  <div class="card">
+  <?php if ($tab === 'spam'): ?>
+    <form method="get" action="<?= $this->e($basePageUrl) ?>" class="toolbar">
+      <input type="hidden" name="tab" value="spam">
+      <select name="filter">
+        <option value="suspect" <?= $filter === 'suspect' ? 'selected' : '' ?>>Indikasi Kuat Spam/Bot</option>
+        <option value="all_inactive" <?= $filter === 'all_inactive' ? 'selected' : '' ?>>Semua Akun Tanpa Naskah/Review</option>
+        <option value="disabled" <?= $filter === 'disabled' ? 'selected' : '' ?>>Akun Sudah Dinonaktifkan</option>
+      </select>
+      <input type="text" name="q" value="<?= $this->e($search) ?>" placeholder="Cari username / email...">
+      <button type="submit" class="btn btn-primary">Filter</button>
+      <span class="muted">Ditemukan: <strong><?= count($spamUsers) ?></strong> akun (maks. 300 ditampilkan)</span>
+    </form>
+
+    <form method="post" action="<?= $this->e($actionUrl) ?>" id="bulkForm">
+      <input type="hidden" name="csrfToken" value="<?= $this->e($csrf) ?>">
+      <input type="hidden" name="tab" value="spam">
+      <div class="toolbar">
+        <button type="submit" name="op" value="bulk_disable" class="btn btn-warn" onclick="return confirm('Nonaktifkan semua akun yang dicentang?')">Nonaktifkan Terpilih</button>
+        <button type="submit" name="op" value="bulk_delete" class="btn btn-danger" onclick="return confirm('HAPUS PERMANEN semua akun yang dicentang? Hanya akun tanpa riwayat akademik yang akan dihapus.')">Hapus Permanen Terpilih</button>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th><input type="checkbox" onclick="document.querySelectorAll('.uid-cb').forEach(c=>c.checked=this.checked)"></th>
+            <th>ID</th>
+            <th>Username &amp; Email</th>
+            <th>Nama, Negara &amp; Afiliasi</th>
+            <th>Submit / Review</th>
+            <th>Daftar / Login Terakhir</th>
+            <th>Indikasi</th>
+            <th>Aksi</th>
+          </tr>
+        </thead>
+        <tbody>
+        <?php if (empty($spamUsers)): ?>
+          <tr><td colspan="8" class="muted">Tidak ada akun yang cocok dengan filter saat ini.</td></tr>
+        <?php else: foreach ($spamUsers as $u): ?>
+          <tr>
+            <td><input type="checkbox" class="uid-cb" name="user_ids[]" value="<?= (int) $u->user_id ?>"></td>
+            <td><?= (int) $u->user_id ?></td>
+            <td>
+              <strong><?= $this->e((string) $u->username) ?></strong><br>
+              <span class="muted"><?= $this->e((string) $u->email) ?></span>
+            </td>
+            <td>
+              <?= $this->e(trim((string) $u->given_name . ' ' . (string) $u->family_name) ?: '-') ?>
+              <?php if (!empty($u->country)): ?>
+                <span class="badge"><?= $this->e((string) $u->country) ?></span>
+              <?php endif; ?><br>
+              <span class="muted"><?= $this->e((string) ($u->affiliation ?: '-')) ?></span>
+            </td>
+            <td>
+              <?php if ((int) $u->submission_count === 0 && (int) $u->review_count === 0): ?>
+                <span class="badge">Belum pernah (0 / 0)</span>
+              <?php else: ?>
+                <span class="badge badge-green"><?= (int) $u->submission_count ?> Naskah / <?= (int) $u->review_count ?> Review</span>
+              <?php endif; ?>
+            </td>
+            <td>
+              Daftar: <?= $this->e((string) $u->date_registered) ?><br>
+              <span class="muted">Login: <?= $this->e((string) ($u->date_last_login ?: '-')) ?></span>
+            </td>
+            <td>
+              <?php if (empty($u->reasons)): ?>
+                <span class="badge">Tanpa naskah/review</span>
+              <?php else: foreach ($u->reasons as $r): ?>
+                <span class="badge badge-amber"><?= $this->e($r) ?></span>
+              <?php endforeach; endif; ?>
+            </td>
+            <td class="actions-cell">
+              <?php if ((int) $u->disabled === 0): ?>
+                <button type="submit" formaction="<?= $this->e($actionUrl) ?>" name="op" value="disable_user" onclick="this.form.user_id.value=<?= (int) $u->user_id ?>" class="btn btn-warn">Disable</button>
+              <?php else: ?>
+                <button type="submit" formaction="<?= $this->e($actionUrl) ?>" name="op" value="enable_user" onclick="this.form.user_id.value=<?= (int) $u->user_id ?>" class="btn">Aktifkan</button>
+              <?php endif; ?>
+              <button type="submit" formaction="<?= $this->e($actionUrl) ?>" name="op" value="delete_user" onclick="if(!confirm('Hapus permanen <?= $this->e((string) $u->username) ?>?'))return false;this.form.user_id.value=<?= (int) $u->user_id ?>" class="btn btn-danger">Hapus</button>
+            </td>
+          </tr>
+        <?php endforeach; endif; ?>
+        </tbody>
+      </table>
+      <input type="hidden" name="user_id" value="0">
+    </form>
+
+  <?php elseif ($tab === 'files'): ?>
+    <p class="muted">Memindai <code>files_dir</code> untuk ekstensi skrip berbahaya (<code>.php</code>, <code>.phtml</code>, <code>.phar</code>, <code>.sh</code>, <code>.cgi</code>, <code>.pl</code>, <code>.py</code>, <code>.htaccess</code>).</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Path Relatif di files_dir</th>
+          <th>Ekstensi</th>
+          <th>Ukuran</th>
+          <th>Modifikasi</th>
+          <th>Aksi</th>
+        </tr>
+      </thead>
+      <tbody>
+      <?php if (empty($dangerousFiles)): ?>
+        <tr><td colspan="5"><span class="badge badge-green">Bersih</span> Tidak ditemukan file skrip berbahaya di <code>files_dir</code>.</td></tr>
+      <?php else: foreach ($dangerousFiles as $f): ?>
+        <tr>
+          <td><code><?= $this->e($f['rel_path']) ?></code></td>
+          <td><span class="badge badge-red"><?= $this->e($f['ext']) ?></span></td>
+          <td><?= (int) $f['size'] ?> B</td>
+          <td><?= $this->e($f['mtime']) ?></td>
+          <td>
+            <form method="post" action="<?= $this->e($actionUrl) ?>" style="margin:0" onsubmit="return confirm('Hapus file <?= $this->e($f['rel_path']) ?>?')">
+              <input type="hidden" name="csrfToken" value="<?= $this->e($csrf) ?>">
+              <input type="hidden" name="tab" value="files">
+              <input type="hidden" name="op" value="delete_file">
+              <input type="hidden" name="rel_path" value="<?= $this->e($f['rel_path']) ?>">
+              <button type="submit" class="btn btn-danger">Hapus File</button>
+            </form>
+          </td>
+        </tr>
+      <?php endforeach; endif; ?>
+      </tbody>
+    </table>
+
+  <?php else: ?>
+    <h3>Akun Site Admin &amp; Journal Manager</h3>
+    <table>
+      <thead>
+        <tr><th>ID</th><th>Username</th><th>Email</th><th>Role</th><th>Status</th><th>Login Terakhir</th></tr>
+      </thead>
+      <tbody>
+      <?php foreach ($auditData['admins'] as $a): ?>
+        <tr>
+          <td><?= (int) $a->user_id ?></td>
+          <td><strong><?= $this->e((string) $a->username) ?></strong></td>
+          <td><?= $this->e((string) $a->email) ?></td>
+          <td><?= (int) $a->role_id === Role::ROLE_ID_SITE_ADMIN ? '<span class="badge badge-red">Site Admin</span>' : '<span class="badge badge-amber">Journal Manager</span>' ?></td>
+          <td><?= (int) $a->disabled === 1 ? '<span class="badge">Disabled</span>' : '<span class="badge badge-green">Active</span>' ?></td>
+          <td><?= $this->e((string) ($a->date_last_login ?: '-')) ?></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+
+    <h3 style="margin-top:22px">Plugin Terpasang di <code>plugins/generic/</code></h3>
+    <table>
+      <thead>
+        <tr><th>Folder Plugin</th><th>Kategori</th><th>Terakhir Diubah</th></tr>
+      </thead>
+      <tbody>
+      <?php foreach ($auditData['plugins'] as $p): ?>
+        <tr>
+          <td><code><?= $this->e($p['name']) ?></code></td>
+          <td><?= $p['is_core'] ? '<span class="badge badge-green">Core / Terdaftar</span>' : '<span class="badge badge-red">Non-Standar (Periksa!)</span>' ?></td>
+          <td><?= $this->e($p['mtime']) ?></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+  <?php endif; ?>
+  </div>
+</div>
+</body>
+</html>
+        <?php
+    }
+}

@@ -1,0 +1,34 @@
+# OJS 3.4.x Custom Plugins
+
+Koleksi plugin kustom untuk **Open Journal Systems (OJS) 3.4.x**.
+
+## Daftar Plugin
+
+### 1. `requirePhone` (v1.0.0)
+Memaksa pengguna yang sudah login untuk melengkapi nomor HP/WhatsApp (`phone`) melalui modal sebelum melanjutkan aktivitas di OJS.
+- Mendukung normalisasi format nomor telepon internasional (default kode negara `62`).
+- Mendukung bahasa Indonesia (`id`) dan Inggris (`en`).
+
+### 2. `securitySpamScanner` (v1.0.4)
+Dashboard khusus **Site Administrator** (`/securityscanner`, tampil otomatis di sidebar kiri backend OJS) untuk:
+1. **Scan Akun Spam/Bot:** Mendeteksi akun tanpa riwayat naskah/review/role admin dengan indikator pola username, domain email berisiko, `Given Name = Username`, dan afiliasi tidak wajar ($\le 3$ huruf), lengkap dengan kolom profil & status submit/review. Mendukung aksi **Disable** maupun **Hapus Permanen**.
+2. **Scan `files_dir`:** Memindai `files_dir` untuk file skrip berbahaya (`.php`, `.phtml`, `.phar`, `.sh`, `.cgi`, `.pl`, `.py`, `.htaccess`) dan menghapusnya dengan validasi batas direktori.
+3. **Audit Admin & Plugin:** Menampilkan daftar Site Admin / Journal Manager serta memeriksa folder `plugins/generic/` untuk menandai plugin non-standar.
+
+## Cara Pemasangan
+
+### Opsi A: Via Dashboard OJS (Disarankan)
+1. Unduh arsip `.tar.gz` dari halaman **Releases** (atau buat arsip dengan `tar -czf <namaPlugin>.tar.gz <namaPlugin>`).
+2. Buka **Settings -> Website -> Plugins -> Upload A New Plugin**, lalu unggah file `.tar.gz`.
+3. Aktifkan plugin pada daftar **Generic Plugins**.
+
+### Opsi B: Via CLI Server
+1. Salin folder plugin ke `<OJS_ROOT>/plugins/generic/<namaPlugin>/`.
+2. Jalankan:
+   ```bash
+   php lib/pkp/tools/installPluginVersion.php plugins/generic/<namaPlugin>/version.xml
+   ```
+3. Aktifkan plugin melalui dashboard OJS.
+
+## Lisensi
+Didistribusikan di bawah lisensi **GNU General Public License v3.0 (GPL-3.0)**, selaras dengan lisensi Open Journal Systems (PKP).

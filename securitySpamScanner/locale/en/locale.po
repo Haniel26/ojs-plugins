@@ -1,0 +1,18 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: securitySpamScanner 1.0.4\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "plugins.generic.securitySpamScanner.displayName"
+msgstr "Security & Spam Scanner"
+
+msgid "plugins.generic.securitySpamScanner.description"
+msgstr "Site Admin dashboard to scan and clean spam/bot accounts, detect dangerous scripts in files_dir, and audit admin accounts and installed plugins."
+
+msgid "plugins.generic.securitySpamScanner.openScanner"
+msgstr "Open Security & Spam Scanner"
+
+msgid "plugins.generic.securitySpamScanner.menuLabel"
+msgstr "Security Scanner"

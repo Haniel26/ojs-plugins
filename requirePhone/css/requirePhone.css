@@ -1,0 +1,41 @@
+.requirephone-lock { overflow: hidden; }
+.requirephone-overlay {
+	position: fixed; inset: 0; z-index: 100000;
+	display: flex; align-items: center; justify-content: center;
+	padding: 1rem; background: rgba(0, 0, 0, .6);
+}
+.requirephone-dialog {
+	box-sizing: border-box; width: 100%; max-width: 26rem;
+	padding: 1.5rem; border-radius: 12px;
+	background: #fff; color: #222;
+	box-shadow: 0 10px 40px rgba(0, 0, 0, .35);
+	font-family: inherit; line-height: 1.5;
+}
+.requirephone-title { margin: 0 0 .5rem; font-size: 1.25rem; }
+.requirephone-body { margin: 0 0 1rem; font-size: .95rem; }
+.requirephone-label { display: block; margin-bottom: .25rem; font-weight: 600; font-size: .9rem; }
+.requirephone-input {
+	box-sizing: border-box; width: 100%; padding: .65rem .75rem;
+	font-size: 1rem; border: 1px solid #888; border-radius: 8px;
+	background: #fff; color: #222;
+}
+.requirephone-input:focus { outline: 2px solid #0a7d4f; outline-offset: 1px; border-color: #0a7d4f; }
+.requirephone-hint { margin: .4rem 0 0; font-size: .8rem; color: #555; }
+.requirephone-hint.requirephone-ok { color: #0a7d4f; font-weight: 600; }
+.requirephone-error { min-height: 1.2em; margin: .4rem 0 0; font-size: .85rem; color: #b00020; }
+.requirephone-actions { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 1rem; }
+.requirephone-btn {
+	padding: .65rem 1.25rem; font-size: 1rem; font-weight: 600;
+	border: 0; border-radius: 8px; cursor: pointer;
+}
+.requirephone-btn-primary { background: #0a7d4f; color: #fff; }
+.requirephone-btn-primary:hover:not([disabled]) { background: #086a43; }
+.requirephone-btn[disabled] { opacity: .6; cursor: progress; }
+.requirephone-logout { font-size: .85rem; color: #555; text-decoration: underline; }
+
+@media (prefers-color-scheme: dark) {
+	.requirephone-dialog { background: #1e1f22; color: #eee; }
+	.requirephone-input { background: #2b2d31; color: #eee; border-color: #666; }
+	.requirephone-hint, .requirephone-logout { color: #aaa; }
+	.requirephone-error { color: #ff8a9a; }
+}

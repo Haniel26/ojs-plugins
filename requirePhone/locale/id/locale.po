@@ -1,0 +1,46 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: \n"
+"Language: id\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "plugins.generic.requirePhone.displayName"
+msgstr "Wajib Isi Nomor Telepon / WhatsApp"
+
+msgid "plugins.generic.requirePhone.description"
+msgstr "Menampilkan modal yang meminta pengguna yang sudah login mengisi nomor telepon/WhatsApp bila masih kosong."
+
+msgid "plugins.generic.requirePhone.modal.title"
+msgstr "Lengkapi nomor WhatsApp Anda"
+
+msgid "plugins.generic.requirePhone.modal.body"
+msgstr "Agar komunikasi dengan tim redaksi lebih cepat, mohon isi nomor telepon atau WhatsApp yang aktif."
+
+msgid "plugins.generic.requirePhone.modal.label"
+msgstr "Nomor telepon / WhatsApp"
+
+msgid "plugins.generic.requirePhone.modal.placeholder"
+msgstr "contoh: 0812 3456 7890"
+
+msgid "plugins.generic.requirePhone.modal.hint"
+msgstr "Nomor berawalan 0 dianggap nomor Indonesia (+62). Untuk negara lain, awali dengan + dan kode negara."
+
+msgid "plugins.generic.requirePhone.modal.save"
+msgstr "Simpan"
+
+msgid "plugins.generic.requirePhone.modal.saving"
+msgstr "Menyimpan..."
+
+msgid "plugins.generic.requirePhone.modal.saved"
+msgstr "Nomor tersimpan. Terima kasih!"
+
+msgid "plugins.generic.requirePhone.modal.logout"
+msgstr "Keluar"
+
+msgid "plugins.generic.requirePhone.error.invalid"
+msgstr "Nomor tidak valid. Gunakan 8-15 digit, mis. 081234567890 atau +6281234567890."
+
+msgid "plugins.generic.requirePhone.error.generic"
+msgstr "Gagal menyimpan nomor. Muat ulang halaman lalu coba lagi."
