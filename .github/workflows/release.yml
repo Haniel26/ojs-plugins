@@ -1,0 +1,45 @@
+name: Release OJS Plugins
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag rilis (contoh: v1.0.5)'
+        required: true
+        default: 'v1.0.5'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Package plugins as .tar.gz
+        run: |
+          mkdir -p dist
+          SCANNER_VER=$(grep -oP '<release>\K[^<]+' securitySpamScanner/version.xml | sed 's/\.0$//')
+          PHONE_VER=$(grep -oP '<release>\K[^<]+' requirePhone/version.xml | sed 's/\.0$//')
+          tar -czf "dist/securitySpamScanner-${SCANNER_VER}.tar.gz" securitySpamScanner
+          tar -czf "dist/requirePhone-${PHONE_VER}.tar.gz" requirePhone
+          ls -lh dist/
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.tar.gz --clobber
+          else
+            gh release create "$TAG" dist/*.tar.gz --title "OJS 3.4 Plugins (${TAG})" --generate-notes
+          fi
