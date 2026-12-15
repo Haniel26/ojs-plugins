@@ -9,11 +9,18 @@ Memaksa pengguna yang sudah login untuk melengkapi nomor HP/WhatsApp (`phone`) m
 - Mendukung normalisasi format nomor telepon internasional (default kode negara `62`).
 - Mendukung bahasa Indonesia (`id`) dan Inggris (`en`).
 
-### 2. `securitySpamScanner` (v1.0.4)
+### 2. `securitySpamScanner` (v1.0.5)
 Dashboard khusus **Site Administrator** (`/securityscanner`, tampil otomatis di sidebar kiri backend OJS) untuk:
-1. **Scan Akun Spam/Bot:** Mendeteksi akun tanpa riwayat naskah/review/role admin dengan indikator pola username, domain email berisiko, `Given Name = Username`, dan afiliasi tidak wajar ($\le 3$ huruf), lengkap dengan kolom profil & status submit/review. Mendukung aksi **Disable** maupun **Hapus Permanen**.
-2. **Scan `files_dir`:** Memindai `files_dir` untuk file skrip berbahaya (`.php`, `.phtml`, `.phar`, `.sh`, `.cgi`, `.pl`, `.py`, `.htaccess`) dan menghapusnya dengan validasi batas direktori.
-3. **Audit Admin & Plugin:** Menampilkan daftar Site Admin / Journal Manager serta memeriksa folder `plugins/generic/` untuk menandai plugin non-standar.
+1. **Infografis Ringkasan & Keparahan:** 4 kartu KPI (*Skor Kesehatan Keamanan*, *Akun Bot/Spam*, *File Berbahaya `files_dir`*, *Plugin Non-Standar/Admin*) serta bar distribusi tingkat keparahan (`Kritis`, `Tinggi`, `Sedang`).
+2. **Scan Akun Spam/Bot:** Mendeteksi akun tanpa riwayat naskah/review/role admin dengan indikator pola username, domain email berisiko, `Given Name = Username`, dan afiliasi tidak wajar ($\le 3$ huruf), lengkap dengan kolom profil & status submit/review. Mendukung aksi **Disable** maupun **Hapus Permanen**.
+3. **Scan `files_dir`:** Memindai `files_dir` untuk file skrip berbahaya (`.php`, `.phtml`, `.phar`, `.sh`, `.cgi`, `.pl`, `.py`, `.htaccess`) dan menghapusnya dengan validasi batas direktori.
+4. **Audit Admin & Plugin:** Menampilkan daftar Site Admin / Journal Manager serta memeriksa folder `plugins/generic/` untuk menandai plugin non-standar.
+
+#### Tampilan (`securitySpamScanner`)
+
+![Scan Akun Spam/Bot](docs/images/scanner-spam-tab.png)
+
+![Scan File Berbahaya di files_dir](docs/images/scanner-files-tab.png)
 
 ## Cara Pemasangan
 
