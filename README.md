@@ -1,6 +1,11 @@
 # OJS 3.4.x Custom Plugins
 
-Koleksi plugin kustom untuk **Open Journal Systems (OJS) 3.4.x**.
+Koleksi plugin kustom gratis (*open-source*) untuk **Open Journal Systems (OJS) 3.4.x**, dikembangkan oleh tim pengelola jurnal **STIE Pelita Nusantara Semarang**.
+
+## Kompatibilitas & Persyaratan
+- **OJS:** Dirancang dan diuji pada **OJS 3.4.x** (teruji di OJS `3.4.0.7`). Belum dijamin kompatibel dengan OJS `3.3.x` atau versi lebih lama karena perbedaan struktur namespace plugin PKP.
+- **PHP:** PHP 8.1+ (sesuai standar OJS 3.4).
+- **Hak Akses:** Fitur `securitySpamScanner` hanya dapat diakses oleh akun **Site Administrator** (`role_id = 1`).
 
 ## Daftar Plugin
 
@@ -40,6 +45,11 @@ Dashboard khusus **Site Administrator** (`/securityscanner`, tampil otomatis di 
    php lib/pkp/tools/installPluginVersion.php plugins/generic/<namaPlugin>/version.xml
    ```
 3. Masuk ke OJS sebagai **Site Administrator**, aktifkan plugin melalui **Settings -> Website -> Plugins**, lalu refresh halaman hingga menu **Security Scanner** tampil di **sidebar kiri**.
+
+## Catatan Keamanan (`securitySpamScanner`)
+- **Proteksi Penghapusan Akun:** Akun Anda sendiri, akun dengan role **Site Admin / Journal Manager**, serta akun yang memiliki riwayat naskah, review, keputusan editor, atau catatan editorial **dilindungi** dan tidak dapat dihapus atau dinonaktifkan.
+- **Proteksi Penghapusan File:** Hanya file dengan ekstensi skrip berbahaya di dalam `files_dir` yang dapat dihapus (dilengkapi validasi `realpath` agar tidak keluar dari batas direktori `files_dir`).
+- **Keamanan Akses:** Seluruh aksi dilindungi pengecekan `Validation::isSiteAdmin()` dan token CSRF OJS, serta tidak menjalankan perintah OS/shell.
 
 ## Lisensi
 Didistribusikan di bawah lisensi **GNU General Public License v3.0 (GPL-3.0)**, selaras dengan lisensi Open Journal Systems (PKP).
