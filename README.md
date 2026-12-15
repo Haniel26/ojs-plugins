@@ -1,5 +1,9 @@
 # OJS 3.4.x Custom Plugins
 
+[![GitHub Release](https://img.shields.io/github/v/release/Haniel26/ojs-plugins?label=Release)](https://github.com/Haniel26/ojs-plugins/releases)
+[![GitHub Downloads](https://img.shields.io/github/downloads/Haniel26/ojs-plugins/total?label=Total%20Downloads)](https://github.com/Haniel26/ojs-plugins/releases)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
+
 Koleksi plugin kustom gratis (*open-source*) untuk **Open Journal Systems (OJS) 3.4.x**, dikembangkan oleh tim pengelola jurnal **STIE Pelita Nusantara Semarang**.
 
 ## Kompatibilitas & Persyaratan
@@ -14,7 +18,7 @@ Memaksa pengguna yang sudah login untuk melengkapi nomor HP/WhatsApp (`phone`) m
 - Mendukung normalisasi format nomor telepon internasional (default kode negara `62`).
 - Mendukung bahasa Indonesia (`id`) dan Inggris (`en`).
 
-### 2. `securitySpamScanner` (v1.0.7)
+### 2. `securitySpamScanner` (v1.0.8)
 Dashboard khusus **Site Administrator** (`/securityscanner`, tampil otomatis di sidebar kiri backend OJS) untuk:
 1. **Infografis Ringkasan & Keparahan:** 4 kartu KPI (*Skor Kesehatan Keamanan*, *Akun Bot/Spam*, *File Berbahaya `files_dir`*, *Plugin Non-Standar/Admin*) serta bar distribusi tingkat keparahan (`Kritis`, `Tinggi`, `Sedang`).
 2. **Scan Akun Spam/Bot:** Mendeteksi akun tanpa riwayat naskah/review/role admin dengan indikator pola username, domain email berisiko, `Given Name = Username`, dan afiliasi tidak wajar ($\le 3$ huruf), lengkap dengan kolom profil & status submit/review. Mendukung aksi **Disable** maupun **Hapus Permanen**.

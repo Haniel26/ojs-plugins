@@ -6,6 +6,9 @@ Semua perubahan penting pada koleksi plugin **OJS 3.4.x Custom Plugins** dicatat
 
 ## `securitySpamScanner`
 
+### [1.0.8] - 2026-12-15
+- **Fitur:** Menambahkan tombol 1-klik **Disable Semua Suspect (Auto Batch)** dengan progress bar real-time dan tombol **Hentikan** (memproses 50 akun per batch via AJAX agar aman dari timeout server).
+
 ### [1.0.7] - 2026-12-15
 - **Fitur:** Menambahkan pagination (`50 / 100 / 200 / 300` akun per halaman) lengkap dengan tombol navigasi halaman dan mempertahankan filter, pencarian, serta halaman aktif setelah aksi bulk/satuan.
 - **UI:** Kartu KPI *Indikasi Kuat Akun Bot/Spam* kini menampilkan `300+` jika masih ada lebih dari 300 akun berpola bot di database.

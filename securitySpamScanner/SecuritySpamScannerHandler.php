@@ -166,6 +166,30 @@ class SecuritySpamScannerHandler extends Handler
                 $tab = 'files';
                 break;
 
+            case 'batch_disable_suspects':
+                $search = trim((string) $request->getUserVar('q'));
+                $batchSize = max(10, min(100, (int) ($request->getUserVar('batch_size') ?: 50)));
+                $scan = $this->scanSpamUsers('suspect', $search, 1, $batchSize);
+                $processed = 0;
+                $skipped = 0;
+                foreach ($scan['items'] as $u) {
+                    [$ok, ] = $this->setUserDisabled((int) $u->user_id, true, $currentUserId);
+                    if ($ok) {
+                        $processed++;
+                    } else {
+                        $skipped++;
+                    }
+                }
+                $hasMore = $processed > 0 && !empty($scan['has_more']);
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode([
+                    'ok' => true,
+                    'processed' => $processed,
+                    'skipped' => $skipped,
+                    'has_more' => $hasMore,
+                ], JSON_UNESCAPED_UNICODE);
+                exit;
+
             default:
                 $type = 'err';
                 $message = 'Aksi tidak dikenal.';
@@ -712,6 +736,10 @@ class SecuritySpamScannerHandler extends Handler
   .pagination{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:14px;padding-top:12px;border-top:1px solid #e5e7eb}
   .page-links{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
   .btn.disabled{opacity:.45;pointer-events:none}
+  .batch-box{display:none;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:12px 14px;margin-bottom:14px}
+  .batch-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;margin-bottom:8px}
+  .progress-track{height:10px;background:#e5e7eb;border-radius:999px;overflow:hidden}
+  .progress-fill{height:100%;width:0%;background:#d97706;transition:width .25s ease}
 </style>
 </head>
 <body>
@@ -821,7 +849,19 @@ class SecuritySpamScannerHandler extends Handler
       <div class="toolbar">
         <button type="submit" name="op" value="bulk_disable" class="btn btn-warn" onclick="return confirm('Nonaktifkan semua akun yang dicentang?')">Nonaktifkan Terpilih</button>
         <button type="submit" name="op" value="bulk_delete" class="btn btn-danger" onclick="return confirm('HAPUS PERMANEN semua akun yang dicentang? Hanya akun tanpa riwayat akademik yang akan dihapus.')">Hapus Permanen Terpilih</button>
+        <?php if ($filter === 'suspect' && !empty($spamUsers)): ?>
+          <button type="button" id="btnBatchDisableAll" class="btn btn-primary" style="margin-left:auto">Disable Semua Suspect (Auto Batch)</button>
+        <?php endif; ?>
       </div>
+      <?php if ($filter === 'suspect'): ?>
+        <div id="batchProgressBox" class="batch-box">
+          <div class="batch-head">
+            <span id="batchProgressText">Mempersiapkan batch...</span>
+            <button type="button" id="btnBatchStop" class="btn">Hentikan</button>
+          </div>
+          <div class="progress-track"><div id="batchProgressFill" class="progress-fill"></div></div>
+        </div>
+      <?php endif; ?>
       <table>
         <thead>
           <tr>
@@ -1016,6 +1056,91 @@ document.querySelectorAll('form[data-confirm]').forEach(function (form) {
     }
   });
 });
+(function () {
+  var startBtn = document.getElementById('btnBatchDisableAll');
+  var box = document.getElementById('batchProgressBox');
+  var textEl = document.getElementById('batchProgressText');
+  var fillEl = document.getElementById('batchProgressFill');
+  var stopBtn = document.getElementById('btnBatchStop');
+  if (!startBtn || !box || !textEl || !fillEl || !stopBtn) return;
+
+  var running = false;
+  var stopRequested = false;
+
+  stopBtn.addEventListener('click', function () {
+    stopRequested = true;
+    stopBtn.disabled = true;
+    stopBtn.textContent = 'Menghentikan...';
+  });
+
+  startBtn.addEventListener('click', async function () {
+    if (running) return;
+    if (!confirm('Nonaktifkan SEMUA akun berpola bot/suspect secara bertahap (50 akun per batch)?')) {
+      return;
+    }
+
+    running = true;
+    stopRequested = false;
+    startBtn.disabled = true;
+    stopBtn.disabled = false;
+    stopBtn.textContent = 'Hentikan';
+    box.style.display = 'block';
+    fillEl.style.width = '5%';
+
+    var actionUrl = <?= json_encode($actionUrl, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES) ?>;
+    var csrfToken = <?= json_encode($csrf, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+    var searchQ = <?= json_encode($search, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
+
+    var batchNum = 0;
+    var totalDisabled = 0;
+
+    try {
+      while (!stopRequested) {
+        batchNum++;
+        textEl.textContent = 'Menjalankan batch #' + batchNum + ' (' + totalDisabled + ' akun dinonaktifkan)...';
+
+        var body = new URLSearchParams();
+        body.set('op', 'batch_disable_suspects');
+        body.set('csrfToken', csrfToken);
+        body.set('q', searchQ);
+        body.set('batch_size', '50');
+
+        var resp = await fetch(actionUrl, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Csrf-Token': csrfToken },
+          body: body
+        });
+        if (!resp.ok) {
+          throw new Error('HTTP ' + resp.status);
+        }
+        var data = await resp.json();
+        if (!data || !data.ok) {
+          throw new Error('Respons server tidak valid');
+        }
+
+        totalDisabled += (data.processed || 0);
+        if (!data.has_more || (data.processed || 0) === 0) {
+          fillEl.style.width = '100%';
+          fillEl.style.background = '#16a34a';
+          textEl.textContent = 'Selesai! Total ' + totalDisabled + ' akun suspect berhasil dinonaktifkan. Memuat ulang...';
+          setTimeout(function () { window.location.reload(); }, 1200);
+          return;
+        }
+
+        fillEl.style.width = Math.min(92, 10 + batchNum * 8) + '%';
+      }
+
+      textEl.textContent = 'Dihentikan oleh admin. Total ' + totalDisabled + ' akun berhasil dinonaktifkan. Memuat ulang...';
+      setTimeout(function () { window.location.reload(); }, 1000);
+    } catch (err) {
+      fillEl.style.background = '#dc2626';
+      textEl.textContent = 'Terhenti karena error (' + err.message + '). Total dinonaktifkan: ' + totalDisabled + ' akun.';
+      startBtn.disabled = false;
+      running = false;
+    }
+  });
+})();
 </script>
 </body>
 </html>
