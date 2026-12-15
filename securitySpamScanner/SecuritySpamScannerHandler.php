@@ -73,6 +73,11 @@ class SecuritySpamScannerHandler extends Handler
         if (!in_array($filter, ['suspect', 'all_inactive', 'disabled'], true)) {
             $filter = 'suspect';
         }
+        $page = max(1, (int) $request->getUserVar('page'));
+        $perPage = (int) $request->getUserVar('per_page');
+        if (!in_array($perPage, [50, 100, 200, 300], true)) {
+            $perPage = 50;
+        }
 
         $session = $request->getSession();
         $flash = $session ? $session->getSessionVar('sss_flash') : null;
@@ -80,15 +85,17 @@ class SecuritySpamScannerHandler extends Handler
             $session->unsetSessionVar('sss_flash');
         }
 
-        $spamUsers = $tab === 'spam' ? $this->scanSpamUsers($filter, $search) : [];
-        $suspectSummaryUsers = ($tab === 'spam' && $filter === 'suspect' && $search === '')
-            ? $spamUsers
-            : $this->scanSpamUsers('suspect', '');
+        $spamScan = $tab === 'spam'
+            ? $this->scanSpamUsers($filter, $search, $page, $perPage)
+            : ['items' => [], 'total' => 0, 'has_more' => false];
+        $suspectSummaryScan = ($tab === 'spam' && $filter === 'suspect' && $search === '' && $page === 1 && $perPage >= 300)
+            ? $spamScan
+            : $this->scanSpamUsers('suspect', '', 1, 300);
         $dangerousFiles = $this->scanFilesDir();
         $auditData = $this->auditAdminsAndPlugins();
-        $summary = $this->buildSecuritySummary($suspectSummaryUsers, $dangerousFiles, $auditData);
+        $summary = $this->buildSecuritySummary($suspectSummaryScan, $dangerousFiles, $auditData);
 
-        $this->renderPage($request, $tab, $filter, $search, $flash, $spamUsers, $dangerousFiles, $auditData, $summary);
+        $this->renderPage($request, $tab, $filter, $search, $page, $perPage, $flash, $spamScan, $dangerousFiles, $auditData, $summary);
     }
 
     public function action($args, $request)
@@ -169,11 +176,30 @@ class SecuritySpamScannerHandler extends Handler
             $session->setSessionVar('sss_flash', ['type' => $type, 'message' => $message]);
         }
         $dispatcher = $request->getDispatcher();
-        $redirectUrl = $dispatcher->url($request, Application::ROUTE_PAGE, null, 'securityscanner', 'index', null, ['tab' => $tab]);
+        $redirectParams = ['tab' => $tab];
+        if ($tab === 'spam') {
+            $filter = (string) $request->getUserVar('filter');
+            if (in_array($filter, ['suspect', 'all_inactive', 'disabled'], true)) {
+                $redirectParams['filter'] = $filter;
+            }
+            $q = trim((string) $request->getUserVar('q'));
+            if ($q !== '') {
+                $redirectParams['q'] = $q;
+            }
+            $page = max(1, (int) $request->getUserVar('page'));
+            if ($page > 1) {
+                $redirectParams['page'] = $page;
+            }
+            $perPage = (int) $request->getUserVar('per_page');
+            if (in_array($perPage, [50, 100, 200, 300], true) && $perPage !== 50) {
+                $redirectParams['per_page'] = $perPage;
+            }
+        }
+        $redirectUrl = $dispatcher->url($request, Application::ROUTE_PAGE, null, 'securityscanner', 'index', null, $redirectParams);
         $request->redirectUrl($redirectUrl);
     }
 
-    private function scanSpamUsers(string $filter, string $search): array
+    private function scanSpamUsers(string $filter, string $search, int $page = 1, int $perPage = 50): array
     {
         $query = DB::table('users as u')
             ->select('u.user_id', 'u.username', 'u.email', 'u.country', 'u.date_registered', 'u.date_last_login', 'u.disabled')
@@ -212,11 +238,28 @@ class SecuritySpamScannerHandler extends Handler
         }
 
         $results = [];
+        $total = null;
+        $hasMore = false;
+
+        if ($filter !== 'suspect') {
+            $total = (clone $query)->count();
+            $offset = ($page - 1) * $perPage;
+            $rows = (clone $query)
+                ->orderByDesc('u.date_registered')
+                ->offset($offset)
+                ->limit($perPage)
+                ->get();
+            $results = $this->hydrateSpamUserRows($rows, $filter);
+            $hasMore = ($offset + count($results)) < $total;
+            return ['items' => $results, 'total' => $total, 'has_more' => $hasMore];
+        }
+
+        $targetEnd = $page * $perPage;
+        $needCount = $targetEnd + 1;
         $batchSize = 300;
         $offset = 0;
-        $maxResults = 300;
 
-        while (count($results) < $maxResults) {
+        while (count($results) < $needCount) {
             $rows = (clone $query)
                 ->orderByDesc('u.date_registered')
                 ->offset($offset)
@@ -228,67 +271,83 @@ class SecuritySpamScannerHandler extends Handler
             }
             $offset += $rows->count();
 
-            $userIds = $rows->pluck('user_id')->all();
-            $profiles = [];
-            $submissionCounts = [];
-            $reviewCounts = [];
-
-            if (!empty($userIds)) {
-                $settingsRows = DB::table('user_settings')
-                    ->select('user_id', 'setting_name', 'setting_value')
-                    ->whereIn('user_id', $userIds)
-                    ->whereIn('setting_name', ['givenName', 'familyName', 'affiliation'])
-                    ->get();
-                foreach ($settingsRows as $s) {
-                    $uid = (int) $s->user_id;
-                    if (!isset($profiles[$uid][$s->setting_name]) && trim((string) $s->setting_value) !== '') {
-                        $profiles[$uid][$s->setting_name] = trim((string) $s->setting_value);
-                    }
-                }
-
-                if ($filter === 'disabled') {
-                    $submissionCounts = DB::table('stage_assignments')
-                        ->select('user_id', DB::raw('COUNT(DISTINCT submission_id) as cnt'))
-                        ->whereIn('user_id', $userIds)
-                        ->groupBy('user_id')
-                        ->pluck('cnt', 'user_id')
-                        ->all();
-                    $reviewCounts = DB::table('review_assignments')
-                        ->select('reviewer_id', DB::raw('COUNT(*) as cnt'))
-                        ->whereIn('reviewer_id', $userIds)
-                        ->groupBy('reviewer_id')
-                        ->pluck('cnt', 'reviewer_id')
-                        ->all();
-                }
-            }
-
-            foreach ($rows as $row) {
-                $uid = (int) $row->user_id;
-                $row->given_name = $profiles[$uid]['givenName'] ?? '';
-                $row->family_name = $profiles[$uid]['familyName'] ?? '';
-                $row->affiliation = $profiles[$uid]['affiliation'] ?? '';
-                $row->submission_count = (int) ($submissionCounts[$uid] ?? 0);
-                $row->review_count = (int) ($reviewCounts[$uid] ?? 0);
-
-                [$reasons, $strongBot, $severity] = $this->evaluateSpamReasons($row);
-                if ($filter === 'suspect' && !$strongBot) {
+            foreach ($this->hydrateSpamUserRows($rows, $filter) as $row) {
+                if (!$row->strong_bot) {
                     continue;
                 }
-                $row->reasons = $reasons;
-                $row->severity = $severity;
                 $results[] = $row;
-
-                if (count($results) >= $maxResults) {
+                if (count($results) >= $needCount) {
                     break;
                 }
             }
 
-            if ($filter !== 'suspect' || $rows->count() < $batchSize) {
+            if ($rows->count() < $batchSize) {
                 break;
             }
         }
 
-        return $results;
+        $hasMore = count($results) > $targetEnd;
+        if (!$hasMore) {
+            $total = count($results);
+        }
+        $items = array_slice($results, ($page - 1) * $perPage, $perPage);
+
+        return ['items' => $items, 'total' => $total, 'has_more' => $hasMore];
+    }
+
+    private function hydrateSpamUserRows($rows, string $filter): array
+    {
+        $userIds = $rows->pluck('user_id')->all();
+        $profiles = [];
+        $submissionCounts = [];
+        $reviewCounts = [];
+
+        if (!empty($userIds)) {
+            $settingsRows = DB::table('user_settings')
+                ->select('user_id', 'setting_name', 'setting_value')
+                ->whereIn('user_id', $userIds)
+                ->whereIn('setting_name', ['givenName', 'familyName', 'affiliation'])
+                ->get();
+            foreach ($settingsRows as $s) {
+                $uid = (int) $s->user_id;
+                if (!isset($profiles[$uid][$s->setting_name]) && trim((string) $s->setting_value) !== '') {
+                    $profiles[$uid][$s->setting_name] = trim((string) $s->setting_value);
+                }
+            }
+
+            if ($filter === 'disabled') {
+                $submissionCounts = DB::table('stage_assignments')
+                    ->select('user_id', DB::raw('COUNT(DISTINCT submission_id) as cnt'))
+                    ->whereIn('user_id', $userIds)
+                    ->groupBy('user_id')
+                    ->pluck('cnt', 'user_id')
+                    ->all();
+                $reviewCounts = DB::table('review_assignments')
+                    ->select('reviewer_id', DB::raw('COUNT(*) as cnt'))
+                    ->whereIn('reviewer_id', $userIds)
+                    ->groupBy('reviewer_id')
+                    ->pluck('cnt', 'reviewer_id')
+                    ->all();
+            }
+        }
+
+        $hydrated = [];
+        foreach ($rows as $row) {
+            $uid = (int) $row->user_id;
+            $row->given_name = $profiles[$uid]['givenName'] ?? '';
+            $row->family_name = $profiles[$uid]['familyName'] ?? '';
+            $row->affiliation = $profiles[$uid]['affiliation'] ?? '';
+            $row->submission_count = (int) ($submissionCounts[$uid] ?? 0);
+            $row->review_count = (int) ($reviewCounts[$uid] ?? 0);
+
+            [$reasons, $strongBot, $severity] = $this->evaluateSpamReasons($row);
+            $row->reasons = $reasons;
+            $row->strong_bot = $strongBot;
+            $row->severity = $severity;
+            $hydrated[] = $row;
+        }
+
+        return $hydrated;
     }
 
     private function evaluateSpamReasons(object $user): array
@@ -518,8 +577,10 @@ class SecuritySpamScannerHandler extends Handler
         return ['admins' => $admins, 'plugins' => $plugins];
     }
 
-    private function buildSecuritySummary(array $suspectUsers, array $dangerousFiles, array $auditData): array
+    private function buildSecuritySummary(array $suspectScan, array $dangerousFiles, array $auditData): array
     {
+        $suspectUsers = $suspectScan['items'] ?? [];
+        $spamHasMore = !empty($suspectScan['has_more']);
         $counts = ['critical' => 0, 'high' => 0, 'medium' => 0];
         foreach ($dangerousFiles as $f) {
             $sev = $f['severity'] ?? 'high';
@@ -553,6 +614,7 @@ class SecuritySpamScannerHandler extends Handler
             'status_label' => $statusLabel,
             'status_class' => $statusClass,
             'spam_count' => count($suspectUsers),
+            'spam_has_more' => $spamHasMore,
             'files_count' => count($dangerousFiles),
             'non_core_plugins' => $nonCorePlugins,
             'admin_count' => count($auditData['admins'] ?? []),
@@ -580,12 +642,17 @@ class SecuritySpamScannerHandler extends Handler
         string $tab,
         string $filter,
         string $search,
+        int $page,
+        int $perPage,
         ?array $flash,
-        array $spamUsers,
+        array $spamScan,
         array $dangerousFiles,
         array $auditData,
         array $summary
     ): void {
+        $spamUsers = $spamScan['items'] ?? [];
+        $spamTotal = $spamScan['total'] ?? null;
+        $spamHasMore = !empty($spamScan['has_more']);
         $dispatcher = $request->getDispatcher();
         $basePageUrl = $dispatcher->url($request, Application::ROUTE_PAGE, null, 'securityscanner', 'index');
         $actionUrl = $dispatcher->url($request, Application::ROUTE_PAGE, null, 'securityscanner', 'action');
@@ -642,6 +709,9 @@ class SecuritySpamScannerHandler extends Handler
   .footer{margin-top:20px;padding-top:14px;border-top:1px solid #e5e7eb;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;color:#6b7280}
   .footer a{color:#006798;text-decoration:none}
   .footer a:hover{text-decoration:underline}
+  .pagination{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:14px;padding-top:12px;border-top:1px solid #e5e7eb}
+  .page-links{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .btn.disabled{opacity:.45;pointer-events:none}
 </style>
 </head>
 <body>
@@ -672,8 +742,8 @@ class SecuritySpamScannerHandler extends Handler
     </div>
     <div class="kpi">
       <div class="kpi-label">Indikasi Kuat Akun Bot/Spam</div>
-      <div class="kpi-val <?= $summary['spam_count'] > 0 ? 'sev-high' : 'sev-ok' ?>"><?= (int) $summary['spam_count'] ?></div>
-      <div class="kpi-sub">Akun tanpa naskah &amp; berpola bot</div>
+      <div class="kpi-val <?= $summary['spam_count'] > 0 ? 'sev-high' : 'sev-ok' ?>"><?= (int) $summary['spam_count'] ?><?= !empty($summary['spam_has_more']) ? '+' : '' ?></div>
+      <div class="kpi-sub"><?= !empty($summary['spam_has_more']) ? 'Lebih dari 300 akun berpola bot' : 'Akun tanpa naskah &amp; berpola bot' ?></div>
     </div>
     <div class="kpi">
       <div class="kpi-label">File Berbahaya (files_dir)</div>
@@ -725,13 +795,29 @@ class SecuritySpamScannerHandler extends Handler
         <option value="disabled" <?= $filter === 'disabled' ? 'selected' : '' ?>>Akun Sudah Dinonaktifkan</option>
       </select>
       <input type="text" name="q" value="<?= $this->e($search) ?>" placeholder="Cari username / email...">
+      <select name="per_page" title="Jumlah per halaman">
+        <?php foreach ([50, 100, 200, 300] as $pp): ?>
+          <option value="<?= $pp ?>" <?= $perPage === $pp ? 'selected' : '' ?>><?= $pp ?> / hal</option>
+        <?php endforeach; ?>
+      </select>
       <button type="submit" class="btn btn-primary">Filter</button>
-      <span class="muted">Ditemukan: <strong><?= count($spamUsers) ?></strong> akun (maks. 300 ditampilkan)</span>
+      <span class="muted">
+        Menampilkan <strong><?= count($spamUsers) ?></strong> akun
+        <?php if ($spamTotal !== null): ?>
+          dari total <strong><?= (int) $spamTotal ?></strong>
+        <?php elseif ($spamHasMore): ?>
+          (halaman <?= $page ?>, masih ada halaman berikutnya)
+        <?php endif; ?>
+      </span>
     </form>
 
     <form method="post" action="<?= $this->e($actionUrl) ?>" id="bulkForm">
       <input type="hidden" name="csrfToken" value="<?= $this->e($csrf) ?>">
       <input type="hidden" name="tab" value="spam">
+      <input type="hidden" name="filter" value="<?= $this->e($filter) ?>">
+      <input type="hidden" name="q" value="<?= $this->e($search) ?>">
+      <input type="hidden" name="page" value="<?= (int) $page ?>">
+      <input type="hidden" name="per_page" value="<?= (int) $perPage ?>">
       <div class="toolbar">
         <button type="submit" name="op" value="bulk_disable" class="btn btn-warn" onclick="return confirm('Nonaktifkan semua akun yang dicentang?')">Nonaktifkan Terpilih</button>
         <button type="submit" name="op" value="bulk_delete" class="btn btn-danger" onclick="return confirm('HAPUS PERMANEN semua akun yang dicentang? Hanya akun tanpa riwayat akademik yang akan dihapus.')">Hapus Permanen Terpilih</button>
@@ -801,6 +887,31 @@ class SecuritySpamScannerHandler extends Handler
       </table>
       <input type="hidden" name="user_id" value="0">
     </form>
+    <?php
+      $totalPages = $spamTotal !== null ? max(1, (int) ceil($spamTotal / $perPage)) : null;
+      $pageBaseParams = ['tab' => 'spam', 'filter' => $filter, 'q' => $search, 'per_page' => $perPage];
+      $prevUrl = $basePageUrl . '?' . http_build_query($pageBaseParams + ['page' => max(1, $page - 1)]);
+      $nextUrl = $basePageUrl . '?' . http_build_query($pageBaseParams + ['page' => $page + 1]);
+    ?>
+    <div class="pagination">
+      <span class="muted">
+        Halaman <strong><?= (int) $page ?></strong><?= $totalPages !== null ? ' dari <strong>' . $totalPages . '</strong>' : '' ?>
+      </span>
+      <div class="page-links">
+        <a class="btn <?= $page <= 1 ? 'disabled' : '' ?>" href="<?= $this->e($prevUrl) ?>">&laquo; Sebelumnya</a>
+        <?php if ($totalPages !== null): ?>
+          <?php
+            $startPage = max(1, $page - 2);
+            $endPage = min($totalPages, $page + 2);
+            for ($p = $startPage; $p <= $endPage; $p++):
+              $pUrl = $basePageUrl . '?' . http_build_query($pageBaseParams + ['page' => $p]);
+          ?>
+            <a class="btn <?= $p === $page ? 'btn-primary' : '' ?>" href="<?= $this->e($pUrl) ?>"><?= $p ?></a>
+          <?php endfor; ?>
+        <?php endif; ?>
+        <a class="btn <?= !$spamHasMore ? 'disabled' : '' ?>" href="<?= $this->e($nextUrl) ?>">Berikutnya &raquo;</a>
+      </div>
+    </div>
 
   <?php elseif ($tab === 'files'): ?>
     <p class="muted">Memindai <code>files_dir</code> untuk ekstensi skrip berbahaya (<code>.php</code>, <code>.phtml</code>, <code>.phar</code>, <code>.sh</code>, <code>.cgi</code>, <code>.pl</code>, <code>.py</code>, <code>.htaccess</code>).</p>

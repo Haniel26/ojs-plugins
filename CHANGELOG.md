@@ -6,6 +6,10 @@ Semua perubahan penting pada koleksi plugin **OJS 3.4.x Custom Plugins** dicatat
 
 ## `securitySpamScanner`
 
+### [1.0.7] - 2026-12-15
+- **Fitur:** Menambahkan pagination (`50 / 100 / 200 / 300` akun per halaman) lengkap dengan tombol navigasi halaman dan mempertahankan filter, pencarian, serta halaman aktif setelah aksi bulk/satuan.
+- **UI:** Kartu KPI *Indikasi Kuat Akun Bot/Spam* kini menampilkan `300+` jika masih ada lebih dari 300 akun berpola bot di database.
+
 ### [1.0.6] - 2026-12-15
 - **Perbaikan:** `scanSpamUsers()` kini memindai per batch hingga 300 akun `suspect` ditemukan, sehingga akun spam/bot lama tidak terlewat oleh batas `limit(300)` sebelum filter heuristik.
 - **Perbaikan:** Mengganti `$_SESSION['sss_flash']` dengan API session native OJS (`getSessionVar` / `setSessionVar` / `unsetSessionVar`).
