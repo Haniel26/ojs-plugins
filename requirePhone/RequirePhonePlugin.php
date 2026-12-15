@@ -65,9 +65,9 @@ class RequirePhonePlugin extends GenericPlugin
         if (in_array($request->getRequestedPage(), self::SKIP_PAGES, true)) {
             return false;
         }
-        // Jangan ganggu admin yang sedang "login as" user lain
+        // Jangan ganggu admin yang sedang "login as" user lain atau sesi tidak tersedia
         $session = $request->getSession();
-        if ($session && $session->getSessionVar('signedInAs')) {
+        if (!$session || $session->getSessionVar('signedInAs')) {
             return false;
         }
 

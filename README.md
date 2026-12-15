@@ -9,12 +9,12 @@ Koleksi plugin kustom gratis (*open-source*) untuk **Open Journal Systems (OJS) 
 
 ## Daftar Plugin
 
-### 1. `requirePhone` (v1.0.0)
+### 1. `requirePhone` (v1.0.1)
 Memaksa pengguna yang sudah login untuk melengkapi nomor HP/WhatsApp (`phone`) melalui modal sebelum melanjutkan aktivitas di OJS.
 - Mendukung normalisasi format nomor telepon internasional (default kode negara `62`).
 - Mendukung bahasa Indonesia (`id`) dan Inggris (`en`).
 
-### 2. `securitySpamScanner` (v1.0.5)
+### 2. `securitySpamScanner` (v1.0.6)
 Dashboard khusus **Site Administrator** (`/securityscanner`, tampil otomatis di sidebar kiri backend OJS) untuk:
 1. **Infografis Ringkasan & Keparahan:** 4 kartu KPI (*Skor Kesehatan Keamanan*, *Akun Bot/Spam*, *File Berbahaya `files_dir`*, *Plugin Non-Standar/Admin*) serta bar distribusi tingkat keparahan (`Kritis`, `Tinggi`, `Sedang`).
 2. **Scan Akun Spam/Bot:** Mendeteksi akun tanpa riwayat naskah/review/role admin dengan indikator pola username, domain email berisiko, `Given Name = Username`, dan afiliasi tidak wajar ($\le 3$ huruf), lengkap dengan kolom profil & status submit/review. Mendukung aksi **Disable** maupun **Hapus Permanen**.
@@ -51,5 +51,10 @@ Dashboard khusus **Site Administrator** (`/securityscanner`, tampil otomatis di 
 - **Proteksi Penghapusan File:** Hanya file dengan ekstensi skrip berbahaya di dalam `files_dir` yang dapat dihapus (dilengkapi validasi `realpath` agar tidak keluar dari batas direktori `files_dir`).
 - **Keamanan Akses:** Seluruh aksi dilindungi pengecekan `Validation::isSiteAdmin()` dan token CSRF OJS, serta tidak menjalankan perintah OS/shell.
 
-## Lisensi
+## Changelog
+Riwayat lengkap perubahan versi untuk `securitySpamScanner` dan `requirePhone` tersedia di [CHANGELOG.md](CHANGELOG.md).
+
+## Lisensi & Kredit
 Didistribusikan di bawah lisensi **GNU General Public License v3.0 (GPL-3.0)**, selaras dengan lisensi Open Journal Systems (PKP).
+
+Dikembangkan oleh tim pengelola jurnal **STIE Pelita Nusantara Semarang** &middot; [GitHub Repository](https://github.com/Haniel26/ojs-plugins) &middot; [Releases](https://github.com/Haniel26/ojs-plugins/releases)

@@ -74,8 +74,11 @@ class SecuritySpamScannerHandler extends Handler
             $filter = 'suspect';
         }
 
-        $flash = $_SESSION['sss_flash'] ?? null;
-        unset($_SESSION['sss_flash']);
+        $session = $request->getSession();
+        $flash = $session ? $session->getSessionVar('sss_flash') : null;
+        if ($session && $flash !== null) {
+            $session->unsetSessionVar('sss_flash');
+        }
 
         $spamUsers = $tab === 'spam' ? $this->scanSpamUsers($filter, $search) : [];
         $suspectSummaryUsers = ($tab === 'spam' && $filter === 'suspect' && $search === '')
@@ -161,7 +164,10 @@ class SecuritySpamScannerHandler extends Handler
                 $message = 'Aksi tidak dikenal.';
         }
 
-        $_SESSION['sss_flash'] = ['type' => $type, 'message' => $message];
+        $session = $request->getSession();
+        if ($session) {
+            $session->setSessionVar('sss_flash', ['type' => $type, 'message' => $message]);
+        }
         $dispatcher = $request->getDispatcher();
         $redirectUrl = $dispatcher->url($request, Application::ROUTE_PAGE, null, 'securityscanner', 'index', null, ['tab' => $tab]);
         $request->redirectUrl($redirectUrl);
@@ -205,58 +211,81 @@ class SecuritySpamScannerHandler extends Handler
             });
         }
 
-        $rows = $query->orderByDesc('u.date_registered')->limit(300)->get();
-        $userIds = $rows->pluck('user_id')->all();
+        $results = [];
+        $batchSize = 300;
+        $offset = 0;
+        $maxResults = 300;
 
-        $profiles = [];
-        $submissionCounts = [];
-        $reviewCounts = [];
-
-        if (!empty($userIds)) {
-            $settingsRows = DB::table('user_settings')
-                ->select('user_id', 'setting_name', 'setting_value')
-                ->whereIn('user_id', $userIds)
-                ->whereIn('setting_name', ['givenName', 'familyName', 'affiliation'])
+        while (count($results) < $maxResults) {
+            $rows = (clone $query)
+                ->orderByDesc('u.date_registered')
+                ->offset($offset)
+                ->limit($batchSize)
                 ->get();
-            foreach ($settingsRows as $s) {
-                $uid = (int) $s->user_id;
-                if (!isset($profiles[$uid][$s->setting_name]) && trim((string) $s->setting_value) !== '') {
-                    $profiles[$uid][$s->setting_name] = trim((string) $s->setting_value);
+
+            if ($rows->isEmpty()) {
+                break;
+            }
+            $offset += $rows->count();
+
+            $userIds = $rows->pluck('user_id')->all();
+            $profiles = [];
+            $submissionCounts = [];
+            $reviewCounts = [];
+
+            if (!empty($userIds)) {
+                $settingsRows = DB::table('user_settings')
+                    ->select('user_id', 'setting_name', 'setting_value')
+                    ->whereIn('user_id', $userIds)
+                    ->whereIn('setting_name', ['givenName', 'familyName', 'affiliation'])
+                    ->get();
+                foreach ($settingsRows as $s) {
+                    $uid = (int) $s->user_id;
+                    if (!isset($profiles[$uid][$s->setting_name]) && trim((string) $s->setting_value) !== '') {
+                        $profiles[$uid][$s->setting_name] = trim((string) $s->setting_value);
+                    }
+                }
+
+                if ($filter === 'disabled') {
+                    $submissionCounts = DB::table('stage_assignments')
+                        ->select('user_id', DB::raw('COUNT(DISTINCT submission_id) as cnt'))
+                        ->whereIn('user_id', $userIds)
+                        ->groupBy('user_id')
+                        ->pluck('cnt', 'user_id')
+                        ->all();
+                    $reviewCounts = DB::table('review_assignments')
+                        ->select('reviewer_id', DB::raw('COUNT(*) as cnt'))
+                        ->whereIn('reviewer_id', $userIds)
+                        ->groupBy('reviewer_id')
+                        ->pluck('cnt', 'reviewer_id')
+                        ->all();
                 }
             }
 
-            if ($filter === 'disabled') {
-                $submissionCounts = DB::table('stage_assignments')
-                    ->select('user_id', DB::raw('COUNT(DISTINCT submission_id) as cnt'))
-                    ->whereIn('user_id', $userIds)
-                    ->groupBy('user_id')
-                    ->pluck('cnt', 'user_id')
-                    ->all();
-                $reviewCounts = DB::table('review_assignments')
-                    ->select('reviewer_id', DB::raw('COUNT(*) as cnt'))
-                    ->whereIn('reviewer_id', $userIds)
-                    ->groupBy('reviewer_id')
-                    ->pluck('cnt', 'reviewer_id')
-                    ->all();
-            }
-        }
+            foreach ($rows as $row) {
+                $uid = (int) $row->user_id;
+                $row->given_name = $profiles[$uid]['givenName'] ?? '';
+                $row->family_name = $profiles[$uid]['familyName'] ?? '';
+                $row->affiliation = $profiles[$uid]['affiliation'] ?? '';
+                $row->submission_count = (int) ($submissionCounts[$uid] ?? 0);
+                $row->review_count = (int) ($reviewCounts[$uid] ?? 0);
 
-        $results = [];
-        foreach ($rows as $row) {
-            $uid = (int) $row->user_id;
-            $row->given_name = $profiles[$uid]['givenName'] ?? '';
-            $row->family_name = $profiles[$uid]['familyName'] ?? '';
-            $row->affiliation = $profiles[$uid]['affiliation'] ?? '';
-            $row->submission_count = (int) ($submissionCounts[$uid] ?? 0);
-            $row->review_count = (int) ($reviewCounts[$uid] ?? 0);
+                [$reasons, $strongBot, $severity] = $this->evaluateSpamReasons($row);
+                if ($filter === 'suspect' && !$strongBot) {
+                    continue;
+                }
+                $row->reasons = $reasons;
+                $row->severity = $severity;
+                $results[] = $row;
 
-            [$reasons, $strongBot, $severity] = $this->evaluateSpamReasons($row);
-            if ($filter === 'suspect' && !$strongBot) {
-                continue;
+                if (count($results) >= $maxResults) {
+                    break;
+                }
             }
-            $row->reasons = $reasons;
-            $row->severity = $severity;
-            $results[] = $row;
+
+            if ($filter !== 'suspect' || $rows->count() < $batchSize) {
+                break;
+            }
         }
 
         return $results;
@@ -393,7 +422,9 @@ class SecuritySpamScannerHandler extends Handler
 
         $found = [];
         $it = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($filesDir, \FilesystemIterator::SKIP_DOTS)
+            new \RecursiveDirectoryIterator($filesDir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::SELF_FIRST,
+            \RecursiveIteratorIterator::CATCH_GET_CHILD
         );
 
         foreach ($it as $fileInfo) {
@@ -608,6 +639,9 @@ class SecuritySpamScannerHandler extends Handler
   .seg-crit{background:#7f1d1d}.seg-high{background:#dc2626}.seg-med{background:#f59e0b}.seg-ok{background:#16a34a}
   .sev-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#374151}
   .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px}
+  .footer{margin-top:20px;padding-top:14px;border-top:1px solid #e5e7eb;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;color:#6b7280}
+  .footer a{color:#006798;text-decoration:none}
+  .footer a:hover{text-decoration:underline}
 </style>
 </head>
 <body>
@@ -759,7 +793,7 @@ class SecuritySpamScannerHandler extends Handler
               <?php else: ?>
                 <button type="submit" formaction="<?= $this->e($actionUrl) ?>" name="op" value="enable_user" onclick="this.form.user_id.value=<?= (int) $u->user_id ?>" class="btn">Aktifkan</button>
               <?php endif; ?>
-              <button type="submit" formaction="<?= $this->e($actionUrl) ?>" name="op" value="delete_user" onclick="if(!confirm('Hapus permanen <?= $this->e((string) $u->username) ?>?'))return false;this.form.user_id.value=<?= (int) $u->user_id ?>" class="btn btn-danger">Hapus</button>
+              <button type="submit" formaction="<?= $this->e($actionUrl) ?>" name="op" value="delete_user" data-user-id="<?= (int) $u->user_id ?>" data-confirm="Hapus permanen <?= $this->e((string) $u->username) ?>?" class="btn btn-danger js-delete-user">Hapus</button>
             </td>
           </tr>
         <?php endforeach; endif; ?>
@@ -792,7 +826,7 @@ class SecuritySpamScannerHandler extends Handler
           <td><?= (int) $f['size'] ?> B</td>
           <td><?= $this->e($f['mtime']) ?></td>
           <td>
-            <form method="post" action="<?= $this->e($actionUrl) ?>" style="margin:0" onsubmit="return confirm('Hapus file <?= $this->e($f['rel_path']) ?>?')">
+            <form method="post" action="<?= $this->e($actionUrl) ?>" style="margin:0" data-confirm="Hapus file <?= $this->e($f['rel_path']) ?>?">
               <input type="hidden" name="csrfToken" value="<?= $this->e($csrf) ?>">
               <input type="hidden" name="tab" value="files">
               <input type="hidden" name="op" value="delete_file">
@@ -842,7 +876,36 @@ class SecuritySpamScannerHandler extends Handler
     </table>
   <?php endif; ?>
   </div>
+  <?php
+    $pluginVersion = '1.0.6';
+    $versionXml = @file_get_contents(__DIR__ . '/version.xml');
+    if ($versionXml !== false && preg_match('/<release>([^<]+)<\/release>/', $versionXml, $m)) {
+        $pluginVersion = preg_replace('/\.0$/', '', trim($m[1]));
+    }
+  ?>
+  <footer class="footer">
+    <span><strong>Security &amp; Spam Scanner</strong> v<?= $this->e($pluginVersion) ?> &mdash; Dikembangkan oleh Tim Pengelola Jurnal <strong>STIE Pelita Nusantara Semarang</strong></span>
+    <span>Lisensi <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener noreferrer">GPL-3.0</a> &middot; <a href="https://github.com/Haniel26/ojs-plugins" target="_blank" rel="noopener noreferrer">GitHub Repository</a></span>
+  </footer>
 </div>
+<script>
+document.querySelectorAll('.js-delete-user').forEach(function (btn) {
+  btn.addEventListener('click', function (e) {
+    if (!confirm(btn.getAttribute('data-confirm') || 'Hapus permanen?')) {
+      e.preventDefault();
+      return;
+    }
+    btn.form.user_id.value = btn.getAttribute('data-user-id') || '0';
+  });
+});
+document.querySelectorAll('form[data-confirm]').forEach(function (form) {
+  form.addEventListener('submit', function (e) {
+    if (!confirm(form.getAttribute('data-confirm') || 'Lanjutkan?')) {
+      e.preventDefault();
+    }
+  });
+});
+</script>
 </body>
 </html>
         <?php
