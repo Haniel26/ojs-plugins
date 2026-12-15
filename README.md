@@ -28,7 +28,7 @@ Dashboard khusus **Site Administrator** (`/securityscanner`, tampil otomatis di 
 
 ### Opsi A: Via Dashboard OJS (Disarankan)
 1. Masuk ke OJS sebagai **Site Administrator**.
-2. Unduh arsip `.tar.gz` dari halaman **Releases** (atau buat arsip dengan `tar -czf <namaPlugin>.tar.gz <namaPlugin>`).
+2. Unduh arsip `.tar.gz` dari [halaman Releases](https://github.com/Haniel26/ojs-plugins/releases) (atau buat arsip dengan `tar -czf <namaPlugin>.tar.gz <namaPlugin>`).
 3. Buka **Settings -> Website -> Plugins -> Upload A New Plugin**, lalu unggah file `.tar.gz`.
 4. Aktifkan plugin pada daftar **Generic Plugins**.
 5. Setelah aktif, refresh halaman — menu **Security Scanner** akan otomatis tampil di **sidebar kiri** dashboard OJS (khusus Site Administrator).
