@@ -2,8 +2,8 @@
 <version>
 	<application>securitySpamScanner</application>
 	<type>plugins.generic</type>
-	<release>1.0.8.0</release>
-	<date>2026-12-15</date>
+	<release>1.0.9.0</release>
+	<date>2026-12-17</date>
 	<lazy-load>1</lazy-load>
 	<sitewide>1</sitewide>
 	<class>SecuritySpamScannerPlugin</class>

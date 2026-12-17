@@ -18,7 +18,7 @@ Memaksa pengguna yang sudah login untuk melengkapi nomor HP/WhatsApp (`phone`) m
 - Mendukung normalisasi format nomor telepon internasional (default kode negara `62`).
 - Mendukung bahasa Indonesia (`id`) dan Inggris (`en`).
 
-### 2. `securitySpamScanner` (v1.0.8)
+### 2. `securitySpamScanner` (v1.0.9)
 Dashboard khusus **Site Administrator** (`/securityscanner`, tampil otomatis di sidebar kiri backend OJS) untuk:
 1. **Infografis Ringkasan & Keparahan:** 4 kartu KPI (*Skor Kesehatan Keamanan*, *Akun Bot/Spam*, *File Berbahaya `files_dir`*, *Plugin Non-Standar/Admin*) serta bar distribusi tingkat keparahan (`Kritis`, `Tinggi`, `Sedang`).
 2. **Scan Akun Spam/Bot:** Mendeteksi akun tanpa riwayat naskah/review/role admin dengan indikator pola username, domain email berisiko, `Given Name = Username`, dan afiliasi tidak wajar ($\le 3$ huruf), lengkap dengan kolom profil & status submit/review. Mendukung aksi **Disable** maupun **Hapus Permanen**.

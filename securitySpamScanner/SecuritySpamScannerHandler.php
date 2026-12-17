@@ -11,6 +11,7 @@ use APP\facades\Repo;
 use APP\handler\Handler;
 use Illuminate\Support\Facades\DB;
 use PKP\config\Config;
+use PKP\plugins\PluginRegistry;
 use PKP\security\authorization\RoleBasedHandlerOperationPolicy;
 use PKP\security\authorization\UserRequiredPolicy;
 use PKP\security\Role;
@@ -94,6 +95,7 @@ class SecuritySpamScannerHandler extends Handler
         $dangerousFiles = $this->scanFilesDir();
         $auditData = $this->auditAdminsAndPlugins();
         $summary = $this->buildSecuritySummary($suspectSummaryScan, $dangerousFiles, $auditData);
+        $this->saveAlertCache($summary['spam_count'], !empty($summary['spam_has_more']), $summary['files_count']);
 
         $this->renderPage($request, $tab, $filter, $search, $page, $perPage, $flash, $spamScan, $dangerousFiles, $auditData, $summary);
     }
@@ -181,6 +183,9 @@ class SecuritySpamScannerHandler extends Handler
                     }
                 }
                 $hasMore = $processed > 0 && !empty($scan['has_more']);
+                if ($processed > 0) {
+                    $this->clearAlertCache();
+                }
                 header('Content-Type: application/json; charset=utf-8');
                 echo json_encode([
                     'ok' => true,
@@ -193,6 +198,10 @@ class SecuritySpamScannerHandler extends Handler
             default:
                 $type = 'err';
                 $message = 'Aksi tidak dikenal.';
+        }
+
+        if ($type === 'ok') {
+            $this->clearAlertCache();
         }
 
         $session = $request->getSession();
@@ -644,6 +653,43 @@ class SecuritySpamScannerHandler extends Handler
             'admin_count' => count($auditData['admins'] ?? []),
             'counts' => $counts,
         ];
+    }
+
+    /**
+     * Hitung ringkasan cepat untuk alert dashboard admin (dipakai saat cache belum ada / kedaluwarsa).
+     */
+    public static function getQuickAlertSummary(int $spamLimit = 50): array
+    {
+        $handler = new self();
+        $spam = $handler->scanSpamUsers('suspect', '', 1, $spamLimit);
+        $files = $handler->scanFilesDir();
+        return [
+            'spam_count' => count($spam['items'] ?? []),
+            'spam_has_more' => !empty($spam['has_more']),
+            'files_count' => count($files),
+            'updated_at' => time(),
+        ];
+    }
+
+    private function saveAlertCache(int $spamCount, bool $spamHasMore, int $filesCount): void
+    {
+        $plugin = PluginRegistry::getPlugin('generic', 'securityspamscannerplugin');
+        if ($plugin) {
+            $plugin->updateSetting(0, 'alertCache', json_encode([
+                'spam_count' => $spamCount,
+                'spam_has_more' => $spamHasMore,
+                'files_count' => $filesCount,
+                'updated_at' => time(),
+            ]));
+        }
+    }
+
+    private function clearAlertCache(): void
+    {
+        $plugin = PluginRegistry::getPlugin('generic', 'securityspamscannerplugin');
+        if ($plugin) {
+            $plugin->updateSetting(0, 'alertCache', '');
+        }
     }
 
     private function severityBadge(string $severity): string

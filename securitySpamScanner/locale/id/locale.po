@@ -16,3 +16,12 @@ msgstr "Buka Security & Spam Scanner"
 
 msgid "plugins.generic.securitySpamScanner.menuLabel"
 msgstr "Security Scanner"
+
+msgid "plugins.generic.securitySpamScanner.alert.title"
+msgstr "Peringatan Keamanan:"
+
+msgid "plugins.generic.securitySpamScanner.alert.cta"
+msgstr "Periksa di Security Scanner"
+
+msgid "plugins.generic.securitySpamScanner.alert.dismiss"
+msgstr "Tutup peringatan"

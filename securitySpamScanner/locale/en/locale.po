@@ -16,3 +16,12 @@ msgstr "Open Security & Spam Scanner"
 
 msgid "plugins.generic.securitySpamScanner.menuLabel"
 msgstr "Security Scanner"
+
+msgid "plugins.generic.securitySpamScanner.alert.title"
+msgstr "Security Alert:"
+
+msgid "plugins.generic.securitySpamScanner.alert.cta"
+msgstr "Review in Security Scanner"
+
+msgid "plugins.generic.securitySpamScanner.alert.dismiss"
+msgstr "Dismiss alert"

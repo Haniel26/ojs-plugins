@@ -6,6 +6,10 @@ Semua perubahan penting pada koleksi plugin **OJS 3.4.x Custom Plugins** dicatat
 
 ## `securitySpamScanner`
 
+### [1.0.9] - 2026-12-17
+- **Fitur:** Menambahkan **Alert Keamanan di Dashboard Admin OJS** (khusus Site Administrator) beserta indikator `(!)` pada menu sidebar `Security Scanner` jika terdeteksi file berbahaya di `files_dir` atau akun `suspect` spam/bot.
+- **Performa:** Ringkasan alert disimpan dalam cache (`alertCache`, TTL 15 menit) dan otomatis diperbarui/dibersihkan saat halaman scanner dibuka atau aksi pembersihan dijalankan.
+
 ### [1.0.8] - 2026-12-15
 - **Fitur:** Menambahkan tombol 1-klik **Disable Semua Suspect (Auto Batch)** dengan progress bar real-time dan tombol **Hentikan** (memproses 50 akun per batch via AJAX agar aman dari timeout server).
 
